@@ -167,6 +167,8 @@ private const val MAX_PLANS = 1_000
 private const val MAX_FEED_VERSIONS = 8_000
 private const val MAX_FEED_ITEMS_PER_CONVERSATION = 2_000
 private const val MAX_FEED_TEXT_CHARS = 4_000_000L
+/** As many conversations as `AssistantViewStore` keeps cards for; what bounds the memory is the shared text budget. */
+private const val MAX_INACTIVE_FEEDS = 24
 
 /** Default settle window for coalescing bursts of hub `TodosEvent` notifications into one reload. */
 private const val defaultTodoEventDebounceMillis = 250L
@@ -187,6 +189,8 @@ class TasksStore(
     private val maxFeedVersions: Int = MAX_FEED_VERSIONS,
     private val maxFeedItemsPerConversation: Int = MAX_FEED_ITEMS_PER_CONVERSATION,
     private val maxFeedTextChars: Long = MAX_FEED_TEXT_CHARS,
+    /** Conversations nobody has open that keep a feed; they share [maxFeedTextChars] ([forgetFeeds]). */
+    private val maxInactiveFeeds: Int = MAX_INACTIVE_FEEDS,
     private val answerDeliveryTracker: TodoAnswerDeliveryTracker = TodoAnswerDeliveryTracker(clock = clock),
     /**
      * When provided (e.g. from pairing-scoped `TodoSendStateRepository.settlements`), that repository owns the single
@@ -289,6 +293,8 @@ class TasksStore(
     private val feedLock = Any()
     private val feedVersions = LinkedHashMap<String, Long>()
     private val feedChars = mutableMapOf<String, Long>()
+    /** The conversations with a feed, least recently used first. */
+    private val feedUse = LinkedHashSet<String>()
     private val activeConversations = mutableMapOf<String, Int>()
     private val fullFeedReads = mutableSetOf<String>()
     val feeds: StateFlow<Map<String, List<FeedItem>>> = _feeds.asStateFlow()
@@ -1216,6 +1222,14 @@ class TasksStore(
         synchronized(feedLock) {
             val count = activeConversations[conversation] ?: 0
             if (count <= 1) activeConversations.remove(conversation) else activeConversations[conversation] = count - 1
+            // Bounded as it closes, not with its next card: a closed conversation may never get another one.
+            if (count == 1) _feeds.value[conversation]?.let { held ->
+                val next = LinkedHashMap(_feeds.value)
+                next[conversation] = boundedFeed(conversation, held, feedChars[conversation] ?: held.sumOf(::feedTextChars))
+                useFeed(conversation)
+                forgetFeeds(next)
+                _feeds.value = next
+            }
         }
         cards.releaseConversation(conversation)
     }
@@ -1253,10 +1267,13 @@ class TasksStore(
                 }
                 cards.snapshot(conversation, res.views, res.viewActions, res.viewBlocks)
                 res.tray?.let { keepTray(conversation, it) }
-                synchronized(feedLock) { fullFeedReads.remove(conversation) }
                 cards.clearFullSnapshotNeeded(conversation)
-                received(res.items, conversation, versions)
-                loaded.update { it + conversation }
+                synchronized(feedLock) {
+                    // Only a whole read brings back what was let go of, also while this read was on its way.
+                    if (since == null) fullFeedReads.remove(conversation)
+                    received(res.items, conversation, versions)
+                    if (since == null) loaded.update { it + conversation }
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 // Do not advance the next read past a partial range, including rows with tied creation times.
@@ -1372,6 +1389,51 @@ class TasksStore(
     private fun feedTextChars(item: FeedItem): Long =
         64L + (item.ref?.length ?: 0) + (item.body?.toString()?.length ?: 0)
 
+    /** Called holding [feedLock]: [conversation]'s feed was read, got a card or closed. */
+    private fun useFeed(conversation: String) {
+        feedUse.remove(conversation)
+        feedUse.add(conversation)
+    }
+
+    /**
+     * Called holding [feedLock]: what [conversation] keeps of [items], which hold [chars]. An open chat may scroll back
+     * through every loaded card. Only inactive conversations are capped; a later reopen sees [fullFeedReads] and performs
+     * a full read instead of an incremental one at the retained tail.
+     */
+    private fun boundedFeed(conversation: String, items: List<FeedItem>, chars: Long): List<FeedItem> {
+        var left = chars
+        var start = 0
+        if (conversation !in activeConversations) {
+            while (start < items.size - 1 && (items.size - start > maxFeedItemsPerConversation || left > maxFeedTextChars)) {
+                left -= feedTextChars(items[start])
+                start++
+            }
+            if (start > 0) fullFeedReads.add(conversation)
+        }
+        feedChars[conversation] = left.coerceAtLeast(0L)
+        return if (start == 0) items else items.drop(start)
+    }
+
+    /**
+     * Called holding [feedLock]: takes the least recently used feeds nobody has open out of [feeds], until
+     * [maxInactiveFeeds] are left and hold [maxFeedTextChars] together. The last one used stays, and so does the main
+     * conversation's, which the main chat widget reads with no page open. A forgotten feed is read whole again on open.
+     */
+    private fun forgetFeeds(feeds: MutableMap<String, List<FeedItem>>) {
+        val inactive = feedUse.filter { it !in activeConversations && it != mainConversation.value }
+        var count = inactive.size
+        var chars = inactive.sumOf { feedChars[it] ?: 0L }
+        for (conversation in inactive.dropLast(1)) {
+            if (count <= maxInactiveFeeds && chars <= maxFeedTextChars) return
+            feeds.remove(conversation)
+            feedUse.remove(conversation)
+            fullFeedReads.remove(conversation)
+            chars -= feedChars.remove(conversation) ?: 0L
+            count--
+            loaded.update { it - conversation }
+        }
+    }
+
     private fun received(items: List<FeedItem>, conversation: String? = null, readVersions: Map<String, Long>? = null) = synchronized(feedLock) {
         // A response captured before a write or live update cannot resurrect a dismissed draft or undo an Undo.
         val current = items.filter { readVersions == null || readVersions[it.id] == feedVersions[it.id] }
@@ -1392,8 +1454,11 @@ class TasksStore(
                 }
             }
         }
-        var next = _feeds.value
-        if (conversation != null && conversation !in next) next = next + (conversation to emptyList())
+        val next = LinkedHashMap(_feeds.value)
+        if (conversation != null) {
+            next.putIfAbsent(conversation, emptyList())
+            useFeed(conversation)
+        }
         for ((c, batch) in current.groupBy { it.conversation }) {
             val previous = next[c].orEmpty()
             val previousById = previous.associateBy(FeedItem::id)
@@ -1403,21 +1468,10 @@ class TasksStore(
                 previousById[item.id]?.let { chars -= feedTextChars(it) }
                 chars += feedTextChars(item)
             }
-            var start = 0
-            val active = (activeConversations[c] ?: 0) > 0
-            // An open chat may scroll back through every loaded card. Only inactive conversations are capped; a later
-            // reopen sees fullFeedReads and performs a full read instead of an incremental one at the retained tail.
-            if (!active) {
-                while (start < merged.size - 1 && (merged.size - start > maxFeedItemsPerConversation || chars > maxFeedTextChars)) {
-                    chars -= feedTextChars(merged[start])
-                    start++
-                }
-                if (start > 0) fullFeedReads.add(c)
-            }
-            val kept = if (start == 0) merged else merged.drop(start)
-            feedChars[c] = chars.coerceAtLeast(0L)
-            next = next + (c to kept)
+            next[c] = boundedFeed(c, merged, chars)
+            useFeed(c)
         }
+        forgetFeeds(next)
         _feeds.value = next
         if (current.any { it.kind == "task" || it.kind == "receipt" }) reloadTodos()
     }
@@ -2575,7 +2629,7 @@ class TasksStore(
     }
 
     init {
-        require(maxPlans > 0 && maxFeedVersions > 0 && maxFeedItemsPerConversation > 0 && maxFeedTextChars > 0)
+        require(maxPlans > 0 && maxFeedVersions > 0 && maxFeedItemsPerConversation > 0 && maxFeedTextChars > 0 && maxInactiveFeeds > 0)
         if (cache != null) scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val cached = try { cache.read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (!cached.isNullOrEmpty()) synchronized(todosLock) {
