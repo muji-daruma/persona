@@ -2303,7 +2303,8 @@ class RealInboxRepository(
 
     private suspend fun reconcileReplies(window: Window, raw: List<JsonObject>) {
         val manager = window.manager ?: AssistantManagerChoice.current.value.defaultId
-        fun inWindow(reply: InboxPendingReply) = reply.feedId == window.feedId && (reply.manager == null || reply.manager == manager)
+        fun inWindow(reply: InboxPendingReply) = reply.feedId == window.feedId &&
+            (reply.target is ReplyTarget.Lark || reply.manager == null || reply.manager == manager)
         val saved = journal.update(window.transport.scope) { document ->
             var confirmed = document
             for (local in document.outbox.filter(::inWindow)) {

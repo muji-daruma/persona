@@ -515,6 +515,31 @@ class InboxRepositoryTest {
         }
     }
 
+    // The managers' copies of one chat have the same messages: each confirms a sent reply, also one before its window (#4687).
+    @Test fun aSentChatReplyIsConfirmedByEveryManagersCopy() = runTest {
+        val directory = Files.createTempDirectory("inbox-lark-copies-test").toFile()
+        try {
+            AssistantManagerChoice.choose("hub", null, "assistant")
+            val transport = FakeTransport().apply {
+                onReply = { id -> buildJsonObject { put("message_id", "om_$id") } }
+                onLarkMessage = { id -> buildJsonObject { put("message", row(id, 10, "ok")) } }
+            }
+            val repository = larkRepository(transport, InboxReplyJournal(directory, "hub/generation"))
+            runCurrent()
+            for ((id, readAs) in listOf("own" to "m-3", "other" to null)) {
+                repository.acceptLarkWindow("feed", listOf(row("m1", 1, "hi")), "m-3")
+                repository.reply(ReplyTarget.Lark("feed"), ReplyRequest("ok", id))
+                assertEquals(listOf("om_$id"), repository.larkOutbox("feed").first().map { it.id })
+                repository.acceptLarkWindow("feed", (200L..249L).map { row("n$it", it, "later") }, readAs)
+                assertEquals(emptyList<String>(), repository.larkOutbox("feed").first().map { it.id })
+            }
+        } finally {
+            AssistantManagerChoice.reset()
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun repliesThatNeverWentOutDoNotKeepTheirChatsMessages() = runTest {
         val directory = Files.createTempDirectory("inbox-lark-refused-test").toFile()
         try {
