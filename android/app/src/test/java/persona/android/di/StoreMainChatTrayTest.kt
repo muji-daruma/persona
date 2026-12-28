@@ -85,15 +85,17 @@ class StoreMainChatTrayTest {
         override suspend fun refresh(scope: String) = Unit
     }, TodoRestores(ApplicationProvider.getApplicationContext()), scope)
 
+    private class Connection : HubConnection {
+        override val state = MutableStateFlow(ConnectionState.WaitingForNetwork)
+        override val events = MutableSharedFlow<ServerEvent>()
+        override fun reconnect() = Unit
+        override fun send(message: JsonObject): Boolean = true
+    }
+
     /** A pairing whose store keeps the feed of one conversation nobody reads. */
     private inner class Hub(id: String) {
         val asked = mutableListOf<String>()
-        val connection = object : HubConnection {
-            override val state = MutableStateFlow(ConnectionState.WaitingForNetwork)
-            override val events = MutableSharedFlow<ServerEvent>()
-            override fun reconnect() = Unit
-            override fun send(message: JsonObject): Boolean = true
-        }
+        val connection = Connection()
         val store = TasksStore(object : TasksApi {
             override suspend fun todos(): List<Todo> = emptyList()
             override suspend fun feed(conversation: String, since: String?): FeedResponse {
