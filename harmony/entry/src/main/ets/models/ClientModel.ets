@@ -18,7 +18,7 @@ import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
 import type { ShareHandoffClaim, ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import { PendingContinuationDraft, matchesPendingContinuationDraft, matchesPendingShareDraft, PhoneListRead, defaultClientTodosV2Prefs, emptyColdStartMetrics, formatColdStartMetricsSummary, managerHeaderMap, parseAssistantLabsSeen, resolveClientTodosV2Prefs, bindClientHook, subscribeClientHook } from './ClientBootstrap';
-import { publishClientConnection } from './ClientConnectionObserver';
+import { publishClientConnection, publishClientDirectory } from './ClientConnectionObserver';
 import type { CachedComputerStatus, ClientTodosV2AttentionPrefs, ClientViewLease, ColdStartMetrics, DevicePreferenceChange, ExpandedAttachmentList, SidebarChatTotal, WidgetTodoToggleResult } from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
@@ -200,7 +200,7 @@ import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import { ClientConnectionController, type ClientConnectionHost } from './ClientConnectionController';
 import { ClientSessionStore, type ClientSessionStoreHost, type HeldActionReceipt } from './ClientSessionStore';
 import { ClientResourceController, type ClientResourceHost } from './ClientResourceController';
-import { ClientInteractionController, type ClientInteractionHost } from './ClientInteractionController';
+import { ClientInteractionController, type ClientInteractionHost, type QuickApprovalCardSnapshot } from './ClientInteractionController';
 import { ClientHealthSnapshotStorage } from './ClientHealthSnapshotStorage';
 import { ClientAssistantLabsController } from './ClientAssistantLabsController';
 import { ClientMessagingController, type ClientMessagingHost } from './ClientMessagingController';
@@ -813,6 +813,9 @@ export class ClientModel {
   @Trace delegatedRevision: number = 0;
 
   delegatedForSelected(): DelegatedAnswer[] { return this.interactions.delegatedForSelected(); }
+  isLiveObservedDecision(decision: Decision): boolean { return this.interactions.isLiveObservedDecision(decision); }
+  liveObservedSnapshotsForIds(ids: ReadonlySet<string>): QuickApprovalCardSnapshot[] { return this.interactions.liveObservedCardSnapshotsForIds(ids); }
+  pendingDecisionsForIds(ids: ReadonlySet<string>): Decision[] { return this.interactions.pendingDecisionsForIds(ids); }
 
   reansweredFor(uid: string): Record<string, string> | undefined { return this.interactions.reansweredFor(uid); }
 
@@ -1079,7 +1082,7 @@ export class ClientModel {
       if (this.context) view.ssh.initialize(this.context);
       view.ready = this.ready; view.foreground = this.foreground; view.appearance = this.appearance; view.style = this.style; view.alerts = false;
       view.networkOnline = this.networkOnline; view.networkBearer = this.networkBearer;
-      view.profiles = this.profiles.slice(); view.directoryParent = this; this.views.set(key, view);
+      view.profiles = this.profiles.slice(); view.directoryParent = this; this.views.set(key, view); publishClientDirectory(this);
     }
     const profile = source.clone(manager);
     await view.selectProfile(profile, true);
@@ -1098,7 +1101,7 @@ export class ClientModel {
     return this.connection.renameWorkspace(profile, name);
   }
   refreshDirectory(): Promise<void> { return this.sessionStore.refreshDirectory(); }
-  private publishDirectory(): void { this.sessionStore.publishDirectory(); }
+  private publishDirectory(): void { this.sessionStore.publishDirectory(); publishClientDirectory(this); }
   private clearOwnerExtras(): void {
     this.messageSideRequests.clear(); this.messageCardReplies.clear(); this.computerStatusCache.clear();
     this.activityOwner = ''; this.activityRounds = []; this.sideLanding = undefined;
@@ -1130,7 +1133,7 @@ export class ClientModel {
       const view = this.views.get(key); if (!view || id && view.profile.id !== id) continue;
       view.retired = true; view.generation++; view.selectionGeneration++;
       view.retireViews('', cleanup); cleanup.push(view.background().catch((): void => {}));
-      view.clearSessionProjection(); this.views.delete(key);
+      view.clearSessionProjection(); this.views.delete(key); publishClientDirectory(this);
     }
     if (!id) this.viewTasks.clear();
     else for (const task of this.viewTasks.keys()) {
@@ -1193,7 +1196,7 @@ export class ClientModel {
   }
   private generationValue: number = 0;
   private get generation(): number { return this.generationValue; }
-  private set generation(next: number) { if (next !== this.generationValue) { this.generationValue = next; publishClientConnection(this); } }
+  private set generation(next: number) { if (next !== this.generationValue) { this.generationValue = next; publishClientConnection(this); if (this.directoryParent) publishClientDirectory(this.directoryParent); } }
   private selectionGeneration: number = 0;
   private newConversationSelection: number = -1;
   private startLockLeases: Map<string, number> = new Map();
