@@ -1272,10 +1272,13 @@ transcript changes; duration metadata and realtime display rows also reuse uncha
 session-list event. Item aliases and live overlays invalidate the display projection whenever they change.
 
 Assistant conversation feeds (`TasksStore`): an open conversation keeps every card it loaded. When its page closes, the feed is
-cut to its newest 2,000 cards and 4,000,000 characters at once, not with its next card, which may never come. Feeds of
-conversations nobody has open share those 4,000,000 characters and number at most 24; the least recently used go first, the
-main conversation's stays (the main chat widget reads it with no page open), and a cut or forgotten feed is read whole again
-when it is opened. A reconnect reads only the feeds still held. Test: `FeedRetentionTest`.
+cut to its newest 2,000 cards and 4,000,000 characters at once, not with its next card, which may never come. Feeds nobody
+reads share those 4,000,000 characters and number at most 24; the least recently used are forgotten first. The main chat
+widget (what it reads of the main conversation also serves the Overview) and the assist overlay read a feed with no page open:
+they collect `feedsFor`, and the feed is cut like a closed one's but not forgotten until they stop. A cut or forgotten feed is
+read whole again when its conversation is opened; until the hub answers, or offline, a forgotten one shows no cards. A
+reconnect reads the feeds still held, except those that were cut and that nobody reads. Tests: `FeedRetentionTest`,
+`StoreMainChatTrayTest`.
 
 An inbox with a hub connection refreshes on inbox invalidations and reconnect, plus explicit page reads. Snapshot subscribers
 include the shell and capsule, so their count only starts a slow five-minute poll that backs up missed events. Transports
