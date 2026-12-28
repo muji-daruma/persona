@@ -75,6 +75,12 @@ class FeedRetentionTest {
         return reader
     }
 
+    private fun TasksStore.openOffline(conversation: String, api: Api) {
+        api.offline = true
+        retainConversation(conversation)
+        load(conversation)
+    }
+
     private fun reconnect() {
         connection.state.value = ConnectionState.WaitingForNetwork
         connection.state.value = ConnectionState.Online
@@ -294,6 +300,29 @@ class FeedRetentionTest {
         store.read("c1")
         assertEquals(listOf<Pair<String, String?>>("c1" to null), api.asked)
         assertEquals(listOf("c1-6", "c1-7"), store.ids("c1"))
+    }
+
+    @Test fun aForgottenConversationOpenedOfflineShowsItsWholeFeedAfterTheReconnect() {
+        val api = Api(size = 5)
+        val store = store(api, inactive = 1)
+        store.visit("c1")
+        store.visit("c2")
+        store.openOffline("c1", api)
+        assertEquals(null, store.ids("c1"))
+        api.offline = false
+        reconnect()
+        assertEquals(listOf("c1-1", "c1-2", "c1-3", "c1-4", "c1-5"), store.ids("c1"))
+    }
+
+    @Test fun aTrimmedConversationOpenedOfflineShowsItsWholeFeedAfterTheReconnect() {
+        val api = Api(size = 5)
+        val store = store(api, items = 2)
+        store.visit("c1")
+        store.openOffline("c1", api)
+        assertEquals(listOf("c1-4", "c1-5"), store.ids("c1"))
+        api.offline = false
+        reconnect()
+        assertEquals(listOf("c1-1", "c1-2", "c1-3", "c1-4", "c1-5"), store.ids("c1"))
     }
 
     @Test fun aReconnectReadsWhatAReaderCouldNotReadBefore() = runBlocking {

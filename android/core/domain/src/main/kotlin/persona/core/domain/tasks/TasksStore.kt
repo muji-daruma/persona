@@ -1456,13 +1456,14 @@ class TasksStore(
         conversation in fullFeedReads && (conversation in activeConversations || conversation !in feedReaders)
 
     /**
-     * What a reconnect reads again: the feeds read before and those somebody reads now. Not a cut feed that nobody reads:
-     * it would arrive whole on every reconnect, to be cut again, and opening its conversation reads it whole anyway. That one
-     * misses what came while the connection was down, so it leaves [loaded]: whoever reads it next reads it whole.
+     * What a reconnect reads again: the feeds read before, and those of open pages and of readers without one, whose first
+     * read may have failed or missed a card while the connection was down. Not a cut feed that nobody reads: it would
+     * arrive whole on every reconnect, to be cut again, and opening its conversation reads it whole anyway. That one misses
+     * what came while the connection was down, so it leaves [loaded]: whoever reads it next reads it whole.
      */
     private fun feedsToReadAgain(): Set<String> = synchronized(feedLock) {
         loaded.update { read -> read.filterTo(LinkedHashSet()) { it !in fullFeedReads || it in activeConversations || it in feedReaders } }
-        loaded.value + feedReaders.keys
+        loaded.value + feedReaders.keys + activeConversations.keys
     }
 
     /**
