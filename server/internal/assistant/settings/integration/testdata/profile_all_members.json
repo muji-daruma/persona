@@ -232,6 +232,7 @@
   "main_background_to_notifications": true,
   "main_compact_window": 7,
   "main_context_menu": true,
+  "main_tray_exclude_directions": true,
   "main_handoff_skips_background": true,
   "main_machine_id": "x",
   "main_rotated_from": {
@@ -239,6 +240,7 @@
     "session_id": "x"
   },
   "main_selection": "x",
+  "independent_supervision_since": "2026-01-02T03:04:05Z",
   "main_supervises_own_tasks": true,
   "main_tasks_quiet": true,
   "max_rework_rounds": 7,

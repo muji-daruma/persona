@@ -500,9 +500,10 @@ type Settings struct {
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
 	// off (the default).
 	NextSuggestions *bool `json:"next_suggestions,omitempty"`
-	// MainSupervisesOwnTasks: the main conversation follows up the tasks no leader supervises itself. nil is off (the
-	// default, #4927): the background supervisor does (supervise_background.go).
-	MainSupervisesOwnTasks *bool `json:"main_supervises_own_tasks,omitempty"`
+	// IndependentSupervisionSince is set only by an explicit choice on a manager that can route new work.
+	// Older profiles also stored false while Main handled every new task. Preserve that behavior on upgrade.
+	MainSupervisesOwnTasks      *bool      `json:"main_supervises_own_tasks,omitempty"`
+	IndependentSupervisionSince *time.Time `json:"independent_supervision_since,omitempty"`
 	// AutoSupervisionMessages is the older on/off form of AutoSupervisionMode, read only while the mode is unset: nil
 	// or true is all, false is off. A write of the mode keeps it in step (mode != off) for older readers and downgrades.
 	AutoSupervisionMessages *bool `json:"auto_supervision_messages,omitempty"`
@@ -1328,6 +1329,7 @@ func (s *Service) settingsChanged(ctx context.Context) {
 	s.todos.workCache.Invalidate() // the Can wait SLA may have changed how long held decisions stay held (#39237)
 	s.syncInboxMainHandoff(ctx)
 	s.ruleCardsChanged(ctx) // pending cards lose their suggested rule once the owner switches suggestions off
+	s.fleetLive().LiveChanged(false)
 	s.publish(ctx)
 }
 
@@ -1754,7 +1756,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		InboxSignals:                   v.InboxSignals != nil && *v.InboxSignals,
 		InboxTodoForward:               v.InboxTodoForward != nil && *v.InboxTodoForward,
 		PREventsRouteToAgent:           autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent),
-		MainSupervisesOwnTasks:         !s.backgroundOn(v),
+		MainSupervisesOwnTasks:         !s.independentSupervision(v),
 		SupervisionBatchMinutes:        supervisionBatchViewMinutes(v, policy),
 		SupervisionDigestEnabled:       supervisionDigestSwitchOn(v),
 		SupervisionTodoIntervalMinutes: supervisionTodoIntervalMinutesOf(v),
@@ -1899,15 +1901,7 @@ func (s *Service) preserveOfflineConversations(ctx context.Context, v Settings, 
 			return s.fleet.rep.sessions
 		},
 		func(missing []string) map[[2]string]time.Time {
-			seen := make(map[[2]string]time.Time)
-			s.fleet.mu.Lock()
-			defer s.fleet.mu.Unlock()
-			for k, at := range s.fleet.seen {
-				if slices.Contains(missing, k[1]) {
-					seen[k] = at
-				}
-			}
-			return seen
+			return s.seenTimesFor(missing)
 		},
 		func(missing []string) map[string]time.Time {
 			feedAt := make(map[string]time.Time, len(missing))
