@@ -39,6 +39,16 @@ func (c *HistoryStore) PaneSnapshot(pane, key, native, path string) (*Snapshot, 
 	return s.Botmux(), nil
 }
 
+// StoredSnapshot is SnapshotLookup for a conversation read from disk. botmux is the session of botmux that runs it or
+// last did ("" none): its lines are a topic's then too, as in PaneSnapshot.
+func (c *HistoryStore) StoredSnapshot(home, id string, enabled bool, botmux string) (*Snapshot, error) {
+	s, err := c.SnapshotLookup(home, id, enabled)
+	if err != nil || botmux == "" {
+		return s, err
+	}
+	return s.Botmux(), nil
+}
+
 // DecoratePane fills a pane's row from its transcript ("" none yet). botmux often runs dozens of sessions at once, more
 // than the parsed transcripts kept, so of theirs only the file's end is read (DecorateRow).
 func (c *PaneStore) DecoratePane(s *proto.Session, history *HistoryStore, pane, key, native, path string, makeSnippet func(string) string) {

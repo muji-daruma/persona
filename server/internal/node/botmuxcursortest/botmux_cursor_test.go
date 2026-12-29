@@ -3,8 +3,8 @@ package botmuxcursortest_test
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
+	"net"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -150,26 +150,85 @@ func TestLinesNameTheirSender(t *testing.T) {
 
 	// What a watcher is pushed.
 	o.must("session.watch", map[string]any{"session_id": rowA, "since_seq": 4}, nil)
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	o.add(path, line("user", "<user_message>later</user_message>\n<sender type=\"user\" name=\"Grace\" />"))
+	o.until("pushed line of Grace's", func() bool {
+		items, _ := o.watched()
+		return slices.Contains(facts(items), fact{proto.BotmuxMessage, proto.BotmuxSenderUser, "Grace", "later"})
+	})
+}
+
+// A conversation opened as stored history that botmux then takes up is watched on. The watcher is told to read it again,
+// now with who wrote each line, and what others write from then on names them too. So does the conversation once botmux
+// has closed the session.
+func TestWatchedHistoryTakenUpByBotmux(t *testing.T) {
+	o := start(t, nil)
+	said := func(name, text string) string {
+		return line("user", "<user_message>"+text+"</user_message>\n<sender type=\"user\" name=\""+name+"\" />")
+	}
+	path := o.write(convA, said("Ada", "hi"), line("assistant", "hello"))
+	o.must("node.configure", map[string]any{"cursor_history": true}, nil)
+	row := func(pane string) func() bool {
+		return func() bool { s, ok := o.rows()[rowA]; return ok && s.PaneID == pane }
+	}
+	read := func() (senders []string, history string) {
+		var page push
+		o.must("session.items", map[string]any{"session_id": rowA, "limit": 50}, &page)
+		for _, it := range page.Items {
+			if it.Role == "user" && it.Botmux == nil {
+				senders = append(senders, "?")
+			} else if it.Role == "user" {
+				senders = append(senders, it.Botmux.Sender)
+			}
+		}
+		return senders, page.History
+	}
+	o.until("stored row", row(""))
+	_, stored := read()
+	o.must("session.watch", map[string]any{"session_id": rowA, "since_seq": 2}, nil)
+
+	o.botmux.runs(session(topicA, convA, proto.StatusDone))
+	o.until("live row", row("botmux:"+topicA))
+	o.until("word that the history is another one", func() bool { _, h := o.watched(); return h != "" && h != stored })
+	senders, live := read()
+	if _, h := o.watched(); !slices.Equal(senders, []string{"Ada"}) || live != h {
+		t.Fatalf("read again: %v in %s, the watcher was told %s", senders, live, h)
+	}
+	o.add(path, said("Grace", "later"))
+	o.until("pushed line", func() bool { items, _ := o.watched(); return len(items) != 0 })
+	if items, h := o.watched(); len(items) != 1 || items[0].Botmux == nil || items[0].Botmux.Sender != "Grace" || h != live {
+		t.Fatalf("pushed %+v in %s, want Grace's line in %s", items, h, live)
+	}
+
+	o.botmux.runs()
+	o.until("stored row again", row(""))
+	if senders, h := read(); !slices.Equal(senders, []string{"Ada", "Grace"}) || h != live {
+		t.Fatalf("closed: %v in %s, want %s", senders, h, live)
+	}
+}
+
+// What a pane's hooks say does not change which conversation a botmux session is read from.
+func TestHooksDoNotNameTheConversation(t *testing.T) {
+	o := start(t, nil, session(topicA, convA, proto.StatusDone))
+	o.write(convA, line("user", "<user_message>ours</user_message>"))
+	o.write(convB, line("user", "<user_message>another's</user_message>"))
+	o.rows()
+	conn, err := net.Dial("unix", filepath.Join(o.home, ".persona", "hook.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = fmt.Fprintln(f, line("user", "<user_message>later</user_message>\n<sender type=\"user\" name=\"Grace\" />"))
-	_ = f.Close()
-	tick, late := time.NewTicker(20*time.Millisecond), time.After(20*time.Second)
-	defer tick.Stop()
-	for {
-		o.mu.Lock()
-		got := facts(o.pushed)
-		o.mu.Unlock()
-		if slices.Contains(got, fact{proto.BotmuxMessage, proto.BotmuxSenderUser, "Grace", "later"}) {
-			return
-		}
-		select {
-		case <-tick.C:
-		case <-late:
-			t.Fatalf("pushed: %+v", got)
-		}
+	defer func() { _ = conn.Close() }()
+	if err := json.NewEncoder(conn).Encode(map[string]any{"kind": "cursor.hook", "pane": "botmux:" + topicA,
+		"input": map[string]any{"event": "beforeSubmitPrompt", "conversation": convB}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
+	if _, err := conn.Read(make([]byte, 512)); err != nil { // answered: the report is in
+		t.Fatal(err)
+	}
+	var page push
+	o.must("session.items", map[string]any{"session_id": rowA, "limit": 50}, &page)
+	if len(page.Items) != 1 || page.Items[0].Botmux == nil || page.Items[0].Botmux.Text != "ours" {
+		t.Fatalf("read %+v", page.Items)
 	}
 }
 

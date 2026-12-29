@@ -122,6 +122,13 @@ func (b *fakeBotmux) Prompt(_ context.Context, pane host.PaneRef, text string) e
 	return nil
 }
 
+// runs makes these the sessions botmux has from now on.
+func (b *fakeBotmux) runs(agents ...host.Agent) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.agents = agents
+}
+
 // got is what was sent to the sessions, forgotten once read.
 func (b *fakeBotmux) got() []string {
 	b.mu.Lock()
@@ -156,7 +163,13 @@ type oneNode struct {
 	hub    *rpc.Peer
 	botmux *fakeBotmux
 	mu     sync.Mutex
-	pushed []proto.Item // of the watched session
+	pushed []push // of the watched session
+}
+
+// push is what a watcher is told: items, or that the history is another one now, to be read again.
+type push struct {
+	Items   []proto.Item `json:"items"`
+	History string       `json:"history"`
 }
 
 // start runs a node whose botmux has these sessions. states are the hub's records of sessions.
@@ -206,13 +219,11 @@ func start(t *testing.T, states map[string]any, agents ...host.Agent) *oneNode {
 		return map[string]any{}, nil
 	}
 	o.hub.OnEvent = func(method string, params json.RawMessage) {
-		var p struct {
-			Items []proto.Item `json:"items"`
-		}
+		var p push
 		if method == "session.items" && json.Unmarshal(params, &p) == nil {
 			o.mu.Lock()
 			defer o.mu.Unlock()
-			o.pushed = append(o.pushed, p.Items...)
+			o.pushed = append(o.pushed, p)
 		}
 	}
 	done.Go(func() { _ = o.hub.Serve(ctx, hubEnd) })
@@ -235,6 +246,43 @@ func (o *oneNode) write(conv string, lines ...string) string {
 		}
 	}
 	return path
+}
+
+// add appends a line to a transcript.
+func (o *oneNode) add(path, line string) {
+	o.t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(line + "\n"); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+// until looks every few milliseconds whether what is there.
+func (o *oneNode) until(what string, there func() bool) {
+	o.t.Helper()
+	tick, late := time.NewTicker(20*time.Millisecond), time.After(20*time.Second)
+	defer tick.Stop()
+	for !there() {
+		select {
+		case <-tick.C:
+		case <-late:
+			o.t.Fatalf("no %s", what)
+		}
+	}
+}
+
+// watched is what the watcher was told so far: the items, and the last history.
+func (o *oneNode) watched() (items []proto.Item, history string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, p := range o.pushed {
+		items, history = append(items, p.Items...), p.History
+	}
+	return items, history
 }
 
 func (o *oneNode) call(method string, params map[string]any, res any) error {

@@ -3,6 +3,7 @@ package cursor
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -35,5 +36,31 @@ func TestPaneSnapshotNamesSendersOfBotmuxPanesOnly(t *testing.T) {
 	}
 	if read(pane) != s {
 		t.Fatal("an unchanged transcript must keep its snapshot: a watcher compares the pointer")
+	}
+}
+
+// Botmux copies a snapshot field by field: a field added to it must not be left out.
+func TestBotmuxKeepsTheSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chat.jsonl")
+	if err := os.WriteFile(path, []byte(`{"role":"user","message":{"content":[{"type":"text","text":"hi"}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var c HistoryStore
+	s, err := c.SnapshotAt("row", IDPrefix+testPaneConv, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, now := reflect.ValueOf(s).Elem(), reflect.ValueOf(s.Botmux()).Elem()
+	for i := range was.NumField() {
+		switch name := was.Type().Field(i).Name; name {
+		case "history", "items", "botmuxOnce", "botmux": // its own
+		default:
+			if was.Field(i).IsZero() || !was.Field(i).Equal(now.Field(i)) {
+				t.Errorf("%s is %v, want %v (which the fixture must set)", name, now.Field(i), was.Field(i))
+			}
+		}
+	}
+	if s.Botmux().History() == s.History() {
+		t.Error("a reader of the plain snapshot is not told to read again")
 	}
 }

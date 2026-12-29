@@ -65,7 +65,7 @@ func (n *Node) cursorPaneSessionID(a host.Agent, bound string) string {
 }
 
 func (n *Node) cursorPaneLink(id string, a host.Agent) (native, path string, ok bool) {
-	if r, ok := n.cursorPanes.Report(a.PaneID); ok {
+	if r, ok := n.cursorPanes.Report(a.PaneID); ok && !cursor.IsBotmux(a) {
 		path := r.Path()
 		if path == "" {
 			path = n.cursorTranscriptOf(r.Conversation())
