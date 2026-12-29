@@ -63,7 +63,7 @@ func Row(ch Chat) proto.Session                                 { return cursorR
 // conversation again, now with the senders.
 func (s *Snapshot) Botmux() *Snapshot {
 	s.botmuxOnce.Do(func() {
-		s.botmux = &Snapshot{path: s.path, mtime: s.mtime, size: s.size, length: s.length, digest: s.digest,
+		s.botmux = &Snapshot{info: s.info, path: s.path, mtime: s.mtime, size: s.size, length: s.length, digest: s.digest,
 			history: s.history + "-botmux", toSeq: s.toSeq, items: transcript.DecorateBotmux(s.items)}
 	})
 	return s.botmux

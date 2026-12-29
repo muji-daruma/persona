@@ -8,7 +8,8 @@ import { directionCounts, type LeaderCounts } from "../../lib/direction-names";
 import { leaderDirections, taskAgents, type Direction, type DirectionAgent, type DirectionTask, type DirectionTree } from "../../lib/direction-tree";
 import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../lib/feed";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
-import { taskSessionLookup, useStore } from "../../lib/store";
+import { assistantSessionRows, taskSessionLookup, useStore } from "../../lib/store";
+import { useStoreRows } from "../../lib/store-rows";
 import type { TaskCardMetadata } from "../../lib/task-cards";
 import { useRestoredTodos } from "../../lib/todo-restore";
 import { hubNeedsYouSection, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision } from "../../lib/todo-triage";
@@ -34,7 +35,7 @@ export function useMainWaiting(main?: Session) {
   const metadata = useFeed((s) => conversation ? (s.taskCards[conversation] ?? EMPTY_CARDS) : EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
-  const sessionRows = useStore((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
+  const sessionRows = useStoreRows(assistantSessionRows);
   const sessions = useStore((s) => s.sessions);
   const sessionSummaries = useStore((s) => s.sessionSummaries);
   const agentSummaries = useStore((s) => s.agentSummaries);
@@ -150,8 +151,12 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   const directAgents = new Set(directAsks.map((ask) => pairKey(ask.machine_id, ask.session_id)));
   const ownAgentTasks = new Set<string>();
   const waitingTaskIds = new Set<string>();
+  const liveWaitingTaskIds = new Set<string>();
   for (const row of waiting) {
-    if (row.kind === "task") waitingTaskIds.add(row.todo.id);
+    if (row.kind === "task") {
+      waitingTaskIds.add(row.todo.id);
+      if (!isClosedForHistory(row.todo) && waitingAsks(row).length > 0) liveWaitingTaskIds.add(row.todo.id);
+    }
     if (row.kind !== "task" && row.kind !== "agent") continue;
     const asks = row.asks.filter(directUserInteraction);
     for (const ask of asks) directAgents.add(pairKey(ask.machine_id, ask.session_id));
@@ -188,9 +193,13 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   // supervised closed failed start) the stale tree still counts in its anonymous remainder is suppressed too.
   // Every listed tree row (not only needs-you rows) is outside that anonymous remainder.
   const namedAll = new Set((node?.tasks ?? []).map((task) => task.id));
+  const hasLiveDirectRequest = (todo: Todo) =>
+    ownAgentTasks.has(todo.id) || liveWaitingTaskIds.has(todo.id) ||
+    Boolean(todo.agents?.some((a) => !a.released_at && directAgents.has(pairKey(a.machine_id, a.session_id))));
   const suppressedAnonymous = requestTodos
     ? Math.min(anonymous, [...requestTodos.values()].reduce((n, todo) =>
-        n + (!todo.part_of && !namedAll.has(todo.id) && !belongsToOtherScope(todo, node?.id, homeIds) && isSuppressedOwnerRequest(todo) ? 1 : 0), 0))
+        n + (!todo.part_of && !namedAll.has(todo.id) && !belongsToOtherScope(todo, node?.id, homeIds) &&
+          !hasLiveDirectRequest(todo) && isSuppressedOwnerRequest(todo) ? 1 : 0), 0))
     : 0;
   const anonymousEff = Math.max(0, anonymous - suppressedAnonymous);
   const treeCount = anonymousEff + named;
@@ -245,7 +254,7 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   // another scope never counts on Main (U8-SCOPE-DISJOINT).
   const outsideTree = unscopedOutsideTree.filter((item) => {
     if (item.kind === "task") {
-      if (requestTodos && isSuppressedOwnerRequest(item.todo)) return false;
+      if (requestTodos && (isClosedForHistory(item.todo) || (!waitingAsks(item).length && isSuppressedOwnerRequest(item.todo)))) return false;
       if (belongsToOtherScope(item.todo, node?.id, homeIds)) return false;
     } else if (item.kind === "agent") {
       const agentTodo = item.session.todo ? requestTodos?.get(item.session.todo.id) : undefined;
