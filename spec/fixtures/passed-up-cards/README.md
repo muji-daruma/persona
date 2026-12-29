@@ -11,7 +11,8 @@ the conversation that asked. The Agents tab never lists it (`spec/fixtures/needs
 - `input`: `main` and `lead` name two conversations, `manager` the assistant they belong to (the default one), and
   `sessions` and `interactions` are the hub's wire objects.
 - `expected.main` and `expected.lead` are the ids of the authoritative cards each conversation's Needs you lists as its
-  own, in order. A display copy (`mirror_of`) stands for its original. Cards drawn inside a task's or an Agent's row are
+  own. Android replays both lists in order. The web replays `main` alone, in any order: it docks its own cards first.
+  A display copy (`mirror_of`) stands for its original. Cards drawn inside a task's or an Agent's row are
   `spec/fixtures/entries`' concern.
 - All data is made up.
 - Run: `cd web && npx vitest run src/lib/main-chat-cards.test.ts` and

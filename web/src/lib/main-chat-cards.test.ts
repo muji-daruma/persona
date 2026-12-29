@@ -35,6 +35,24 @@ describe("cards passed up from another conversation (spec/fixtures/passed-up-car
     expect(mainChatCards(assistant, [up], "main", "hub")).toHaveLength(1);
   });
 
+  it("docks an approval that has a display copy here once, as the copy", () => {
+    const original = { ...up, id: "write", kind: "permission", tool_name: "Bash" } as Interaction;
+    const copy = { ...original, id: "write-copy", machine_id: "hub", session_id: "main", mirror_of: "write" } as Interaction;
+    const assistant = { main: "main", conversations: [garden] };
+    expect(mainChatCards(assistant, [original, copy], "main", "hub").map((ix) => ix.id)).toEqual(["write-copy"]);
+    expect(mainChatCards(assistant, [copy, original], "main", "hub").map((ix) => ix.id)).toEqual(["write-copy"]);
+    expect(mainChatCards(assistant, [original], "main", "hub").map((ix) => ix.id)).toEqual(["write"]);
+  });
+
+  it("returns Main chat's own passed-up card as it is, never as another conversation's", () => {
+    const main = { machine_id: "hub", session_id: "main", title: "Persona", assistant: true } as Session;
+    const own = { ...up, id: "own", machine_id: "hub", session_id: "main" } as Interaction;
+    const assistant = { main: "main", conversations: [main, garden] };
+    expect(isPassedUpCard(assistant, own)).toBe(false);
+    expect(passedUpCards(assistant, [own])).toEqual([]);
+    expect(mainChatCards(assistant, [own], "main", "hub")[0]).toBe(own);
+  });
+
   it("docks the card under Main chat in the conversation's name, with a stable identity", () => {
     const assistant = { main: "main", conversations: [garden] };
     const [docked] = mainChatCards(assistant, [up], "main", "hub");
