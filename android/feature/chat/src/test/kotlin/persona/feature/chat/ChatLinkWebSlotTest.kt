@@ -1,12 +1,12 @@
 package persona.feature.chat
 
 import android.content.Context
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class ChatLinkWebSlotTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val link = "https://example.invalid/articles/original"
     private val context: Context get() = ApplicationProvider.getApplicationContext()
@@ -58,23 +58,22 @@ class ChatLinkWebSlotTest {
     /** As while the resident connection's foreground service runs: the system sends no memory callback. */
     @Test fun offTheScreenOnlyTheShownPageStays() {
         val ahead = "https://example.invalid/articles/ahead"
-        val host = object : LifecycleOwner { override val lifecycle = LifecycleRegistry(this) }
-        rule.runOnIdle { host.lifecycle.currentState = Lifecycle.State.RESUMED }
-        rule.setContent { ChatLinkHostEffects(pool, LocalContext.current, host.lifecycle, url = link) {} }
-        rule.runOnIdle {
+        val scenario = rule.activityRule.scenario
+        rule.setContent { ChatLinkHostEffects(pool, LocalContext.current, LocalLifecycleOwner.current.lifecycle, url = link) {} }
+        val (shown, waiting) = rule.runOnIdle {
             val shown = pool.acquire(link) as RecordingWebView
             pool.activate(shown)
             pool.preload(ahead)
-            val waiting = pool.existing(ahead) as RecordingWebView
-
-            host.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-            assertEquals(0, waiting.destroyCalls)
-
-            host.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-            assertEquals(1, waiting.destroyCalls)
-            assertNull(pool.existing(ahead))
-            assertEquals(0, shown.destroyCalls)
-            assertSame(shown, pool.existing(link))
+            shown to pool.existing(ahead) as RecordingWebView
         }
+
+        scenario.moveToState(Lifecycle.State.STARTED)
+        assertEquals(0, waiting.destroyCalls)
+
+        scenario.moveToState(Lifecycle.State.CREATED)
+        assertEquals(1, waiting.destroyCalls)
+        assertNull(pool.existing(ahead))
+        assertEquals(0, shown.destroyCalls)
+        assertSame(shown, pool.existing(link))
     }
 }

@@ -116,7 +116,7 @@ class PictureMemoryTest {
     @Test @Config(application = PersonaApp::class) fun theAppsChatImagesGoToo() {
         val app = app as PersonaApp
         try {
-            val chat = ReflectionHelpers.getField<ChatImageLoaders>(app.chatData.get().storage, "imageLoaders")
+            val chat = ReflectionHelpers.getField<ChatImageLoaders>(app.chatData.storage, "imageLoaders")
             val chatImages = checkNotNull(chat.get("pairing", this, ::chatLoader).memoryCache)
             assertTrue(chatImages.size > 0)
             PictureMemory.onStop(ProcessLifecycleOwner.get())

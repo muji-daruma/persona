@@ -36,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
@@ -601,16 +602,20 @@ internal fun ChatLinkHostEffects(
     LaunchedEffect(url) { visibility(url != null) }
     DisposableEffect(pool, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            // Pages not shown go; each is a renderer, and those loaded ahead load again on return. While the resident
-            // connection's foreground service runs, the system does not call onTrimMemory for this.
-            if (event == Lifecycle.Event.ON_STOP) {
-                pool.pause()
-                pool.trimMemory()
-            }
+            if (event == Lifecycle.Event.ON_STOP) pool.pause()
             if (event == Lifecycle.Event.ON_START) pool.resume()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Once the window has left the screen, pages not shown go; each is a renderer, and those loaded ahead load again on
+    // return. The window's lifecycle, not the page's: that one also stops in a hidden tab, where they stay. While the
+    // resident connection's foreground service runs, the system does not call onTrimMemory for this.
+    val window = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    DisposableEffect(pool, window) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) pool.trimMemory() }
+        window?.addObserver(observer)
+        onDispose { window?.removeObserver(observer) }
     }
     // The same when the system asks.
     DisposableEffect(pool, context) {
