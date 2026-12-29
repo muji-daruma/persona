@@ -591,7 +591,7 @@ private class ChatLinkViewBindings {
 }
 
 @Composable
-private fun ChatLinkHostEffects(
+internal fun ChatLinkHostEffects(
     pool: ChatWebViewPool,
     context: android.content.Context,
     lifecycle: Lifecycle,
@@ -601,13 +601,18 @@ private fun ChatLinkHostEffects(
     LaunchedEffect(url) { visibility(url != null) }
     DisposableEffect(pool, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) pool.pause()
+            // Pages not shown go; each is a renderer, and those loaded ahead load again on return. While the resident
+            // connection's foreground service runs, the system does not call onTrimMemory for this.
+            if (event == Lifecycle.Event.ON_STOP) {
+                pool.pause()
+                pool.trimMemory()
+            }
             if (event == Lifecycle.Event.ON_START) pool.resume()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    // Memory pressure (the app in the background, or the system asks): pages not on screen go; each is a renderer.
+    // The same when the system asks.
     DisposableEffect(pool, context) {
         val callbacks = object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) pool.trimMemory() }
@@ -777,7 +782,7 @@ internal val LocalChatPorts = androidx.compose.runtime.compositionLocalOf<ChatPo
 
 /** Leaf scope for link prefetching so scroll start/stop never recomposes [ChatLinkHost] or its conversation content. */
 @Composable
-private fun ChatLinkPrefetch(
+internal fun ChatLinkPrefetch(
     preloadUrls: List<String>,
     isScrolling: Boolean,
     scrolling: (() -> Boolean)?,

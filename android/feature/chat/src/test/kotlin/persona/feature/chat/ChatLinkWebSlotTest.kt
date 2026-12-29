@@ -2,19 +2,24 @@ package persona.feature.chat
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** The card's page slot leaving and re-entering composition must not take the page with it. */
+/** What takes a page away: not its slot leaving and re-entering composition; the host leaving the screen, unless the page is shown. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35])
 class ChatLinkWebSlotTest {
@@ -47,6 +52,29 @@ class ChatLinkWebSlotTest {
             assertEquals(0, view.destroyCalls)
             assertSame(view, pool.existing(link))
             assertEquals(listOf(link), view.loads)
+        }
+    }
+
+    /** As while the resident connection's foreground service runs: the system sends no memory callback. */
+    @Test fun offTheScreenOnlyTheShownPageStays() {
+        val ahead = "https://example.invalid/articles/ahead"
+        val host = object : LifecycleOwner { override val lifecycle = LifecycleRegistry(this) }
+        rule.runOnIdle { host.lifecycle.currentState = Lifecycle.State.RESUMED }
+        rule.setContent { ChatLinkHostEffects(pool, LocalContext.current, host.lifecycle, url = link) {} }
+        rule.runOnIdle {
+            val shown = pool.acquire(link) as RecordingWebView
+            pool.activate(shown)
+            pool.preload(ahead)
+            val waiting = pool.existing(ahead) as RecordingWebView
+
+            host.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            assertEquals(0, waiting.destroyCalls)
+
+            host.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            assertEquals(1, waiting.destroyCalls)
+            assertNull(pool.existing(ahead))
+            assertEquals(0, shown.destroyCalls)
+            assertSame(shown, pool.existing(link))
         }
     }
 }
