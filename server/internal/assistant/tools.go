@@ -66,6 +66,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/recovery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -333,6 +334,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "task_start_keys":
 		return s.toolTaskStartKeys(ctx, self, args)
 	case "task_retry":
+		if s.isBackgroundSession(ctx, self) && !s.isBackgroundCallerOn(ctx, machine, self) {
+			return "", errors.New("unverified background reviewer")
+		}
 		return s.toolTaskRetry(ctx, self, args)
 	case "task_scope":
 		return s.toolTaskScope(ctx, machine, self, args) // task_brief_scope.go
@@ -1127,7 +1131,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				err = s.call(lctx, am.ID, DeviceSessionSend, params, &sent)
 			}
 			note.sent(lctx, err) // an unknown answer counts for the agent's next turn: it may still arrive
-			if err == nil {
+			if err == nil && !sent.deferred() {
 				s.progressMade(am.ID, c.SessionID, time.Now()) // the supervisor told it something: a new stretch (supervise_progress.go)
 			}
 			if err != nil {
@@ -1137,8 +1141,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return "", task.sendFailed(ctx, s, compensateEffort(err, sendUnknown(err)))
 			}
 			if handoff != nil {
-				return finish(lctx, fmt.Sprintf("Handoff %s confirmed for %s. It is waiting for %s to report the result.",
-					handoff.ID, handoff.origin, handoff.Target.Title)+handed.said()+s.supervisorBacklogHintOnWait(lctx, self, handoff.origin, reviewParked))
+				return finish(lctx, agentdelivery.HandoffSendReceipt(handoff.ID, handoff.origin, handoff.Target.Title, agentLabel(c), sent.Queued, sent.CompactAfterTurn)+
+					handed.said()+s.supervisorBacklogHintOnWait(lctx, self, handoff.origin, reviewParked))
 			}
 			if sent.CompactAfterTurn {
 				return finish(lctx, fmt.Sprintf("Queued for %s on %s: it is in the middle of a turn and its context is nearly full, so once "+
@@ -1201,7 +1205,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		var a struct {
 			assistantwire.AgentStartInput
-			DistinctFrom []TaskDistinctFrom `json:"distinct_from"`
+			DistinctFrom []briefs.TaskDistinctFrom `json:"distinct_from"`
 		}
 		if err := checkSecretEnvArg(args); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)
