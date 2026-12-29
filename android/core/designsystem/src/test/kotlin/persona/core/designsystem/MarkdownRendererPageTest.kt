@@ -46,7 +46,7 @@ class MarkdownRendererPageTest {
         val page = pages().single()
         first.cancel()
         await("cancelled") { first.isCompleted }
-        val _ = draw("second")
+        val second = draw("second")
         repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
         assertEquals(listOf(page), pages())
         assertFalse(shadowOf(page).wasDestroyCalled())
@@ -54,6 +54,7 @@ class MarkdownRendererPageTest {
         await("drawn on that page") { shadowOf(page).lastEvaluatedJavascript?.contains("\"second\"") == true }
         assertTrue(first.isCancelled)
         scope.cancel()
+        await("stopped") { second.isCompleted } // the renderer's lock outlives the test
         controller.pause().stop().destroy()
     }
 }
