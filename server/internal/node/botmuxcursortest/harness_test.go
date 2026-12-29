@@ -170,6 +170,8 @@ type oneNode struct {
 type push struct {
 	Items   []proto.Item `json:"items"`
 	History string       `json:"history"`
+	FromSeq *int         `json:"from_seq"`
+	ToSeq   int          `json:"to_seq"`
 }
 
 // start runs a node whose botmux has these sessions. states are the hub's records of sessions.

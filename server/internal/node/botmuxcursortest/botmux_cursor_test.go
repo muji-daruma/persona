@@ -189,6 +189,12 @@ func TestWatchedHistoryTakenUpByBotmux(t *testing.T) {
 	o.botmux.runs(session(topicA, convA, proto.StatusDone))
 	o.until("live row", row("botmux:"+topicA))
 	o.until("word that the history is another one", func() bool { _, h := o.watched(); return h != "" && h != stored })
+	o.mu.Lock()
+	word := o.pushed[0]
+	o.mu.Unlock()
+	if len(word.Items) != 0 || word.FromSeq == nil || *word.FromSeq != word.ToSeq || word.ToSeq != 2 {
+		t.Fatalf("a client that is told %+v takes it for the first page of an empty conversation, not for word to read again", word)
+	}
 	senders, live := read()
 	if _, h := o.watched(); !slices.Equal(senders, []string{"Ada"}) || live != h {
 		t.Fatalf("read again: %v in %s, the watcher was told %s", senders, live, h)

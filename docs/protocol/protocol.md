@@ -10725,7 +10725,8 @@ per-turn fallback** — while `text` always keeps the transcript's words so clie
 
 A Cursor session's user lines get the wrapper layer only, once Cursor's own `<user_query>` envelope is off. Its transcript records no tool results, so
 nothing confirms a `botmux send`: those calls carry no `botmux`.
-Once botmux takes up a conversation that was read as stored history, its `history` is another one, so a client that has it open reads it again with the senders.
+Once botmux takes up a conversation that was read as stored history, its `history` is another one. The node pushes an empty batch with `from_seq` equal to `to_seq`,
+so a client that has it open reads its latest page again, now with the senders. The web app keeps the older lines it had loaded, without senders, until the page is reloaded.
 
 ```json
 {"role":"user","kind":"text","text":"<botmux_reminder>…</botmux_reminder>\n\n<user_message>\nship it\n</user_message>\n\n<sender … />",

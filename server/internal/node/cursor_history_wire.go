@@ -207,7 +207,7 @@ func (n *Node) pushCursorItems(id string, before, now *cursor.Snapshot) {
 	}
 	if reset {
 		_ = n.peer.NotifyBulk(context.Background(), "session.items",
-			withSpan(map[string]any{"session_id": id, "items": items}, transcript.Span{History: history, To: toSeq}, false))
+			withSpan(map[string]any{"session_id": id, "items": items}, transcript.Span{History: history, From: toSeq, To: toSeq}, true)) // zero-width: read again, not an empty conversation
 		return
 	}
 	_ = n.peer.NotifyBulk(context.Background(), "session.items",
