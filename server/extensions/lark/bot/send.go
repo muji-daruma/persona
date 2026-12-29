@@ -69,6 +69,16 @@ func newSegmentDocs(plans []plannedSegment) []segmentDoc {
 	return segs
 }
 
+// storedCardText is the question body kept for an ask card so an over click can
+// take the buttons off without losing the text. Only button cards store it; it is
+// clipped to the host's takeDown bound to keep the record within its value cap.
+func storedCardText(p wire.ChannelSendParams) string {
+	if p.Ask == nil || len(p.Ask.Actions) == 0 {
+		return ""
+	}
+	return clipOverCardText(p.Text)
+}
+
 // send is the channel.send implementation. In-process singleflight plus the durable per-segment receipt
 // guarantee each segment is actually sent at most once, including concurrent calls and restart.
 func (s *Service) send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
@@ -140,7 +150,10 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 		}
 	} else {
 		segs = newSegmentDocs(plans)
-		doc = &receiptDoc{Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now()}
+		doc = &receiptDoc{
+			Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now(),
+			CardText: storedCardText(p),
+		}
 		if err := s.putReceipt(ctx, key, 0, doc); err != nil {
 			return wire.ChannelSendResult{}, err
 		}
@@ -157,17 +170,8 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 		}
 	}
 	if allSent {
-		// Completed replay: return the stored id without any platform call, including thread lookup.
+		// Completed replay: return the stored id without any platform call.
 		return wire.ChannelSendResult{MessageID: primaryID}, nil
-	}
-
-	replyInThread := false
-	if p.ReplyTo != "" {
-		threadID, terr := s.api().messageThread(ctx, p.ReplyTo)
-		if terr != nil {
-			return wire.ChannelSendResult{}, terr
-		}
-		replyInThread = threadID != ""
 	}
 
 	persist := func() error {
@@ -236,7 +240,7 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 			}
 		}
 
-		mid, err := s.dispatchSegment(ctx, p, pl, content, replyInThread)
+		mid, err := s.dispatchSegment(ctx, p, pl, content)
 		if err != nil {
 			state, reason := classifySendError(err)
 			segs[i].State = state
@@ -277,10 +281,13 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 	return wire.ChannelSendResult{MessageID: primaryID}, nil
 }
 
-func (s *Service) dispatchSegment(ctx context.Context, p wire.ChannelSendParams, pl plannedSegment, content string, inThread bool) (string, error) {
+func (s *Service) dispatchSegment(ctx context.Context, p wire.ChannelSendParams, pl plannedSegment, content string) (string, error) {
 	api := s.api()
 	if p.ReplyTo != "" {
-		return api.replyMessage(ctx, p.ReplyTo, pl.msgType, content, pl.uuid, inThread)
+		// Do not set reply_in_thread: when the anchor is already a topic message, Feishu replies in
+		// that topic by default. This keeps replies working with send-only scopes; the default was
+		// verified against the official reply API documentation, not against a live tenant.
+		return api.replyMessage(ctx, p.ReplyTo, pl.msgType, content, pl.uuid)
 	}
 	owner := s.cfg.identity.OwnerOpenID()
 	return api.sendMessage(ctx, "open_id", owner, pl.msgType, content, pl.uuid)
@@ -308,9 +315,19 @@ func (s *Service) edit(ctx context.Context, p wire.ChannelEditParams) error {
 	}
 	api := s.api()
 	if card {
-		return api.updateCardMessage(ctx, p.MessageID, content)
+		if err := api.updateCardMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
+	} else {
+		if err := api.updateTextMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
 	}
-	return api.updateTextMessage(ctx, p.MessageID, content)
+	// The edit replaces the card text, so the stored question body is no longer needed.
+	if card {
+		s.clearCardText(ctx, p.MessageID)
+	}
+	return nil
 }
 
 func (s *Service) editContent(ctx context.Context, messageID, text string) (content string, card bool, err error) {
@@ -474,8 +491,8 @@ func (a *feishuAPI) sendMessage(ctx context.Context, idType, receiveID, msgType,
 	return out.MessageID, nil
 }
 
-func (a *feishuAPI) replyMessage(ctx context.Context, messageID, msgType, content, uuid string, inThread bool) (string, error) {
-	in := map[string]any{"msg_type": msgType, "content": content, "reply_in_thread": inThread, "uuid": uuid}
+func (a *feishuAPI) replyMessage(ctx context.Context, messageID, msgType, content, uuid string) (string, error) {
+	in := map[string]string{"msg_type": msgType, "content": content, "uuid": uuid}
 	body, _ := json.Marshal(in)
 	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reply"
 	data, err := a.do(ctx, http.MethodPost, path, nil, body, "application/json; charset=utf-8")
@@ -505,27 +522,6 @@ func (a *feishuAPI) updateCardMessage(ctx context.Context, messageID, cardJSON s
 	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID)
 	_, err := a.do(ctx, http.MethodPatch, path, nil, body, "application/json; charset=utf-8")
 	return err
-}
-
-// messageThread returns the thread id of a message, empty outside a topic. It is the platform's
-// source of truth for whether a reply must stay in the original topic.
-func (a *feishuAPI) messageThread(ctx context.Context, messageID string) (string, error) {
-	data, err := a.do(ctx, http.MethodGet, "/open-apis/im/v1/messages/"+url.PathEscape(messageID), nil, nil, "")
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Items []struct {
-			ThreadID string `json:"thread_id"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return "", err
-	}
-	if len(out.Items) > 0 {
-		return out.Items[0].ThreadID, nil
-	}
-	return "", nil
 }
 
 func clip(s string, n int) string {

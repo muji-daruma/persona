@@ -140,13 +140,7 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		if strings.TrimSpace(res.Text) == "" {
 			text = s.message("card_ended")
 		}
-		// Answer the card callback with the button-free card in the same response: Feishu's window is
-		// about 3s and a follow-up PATCH can exceed it after the host's wait.
-		card, err := renderCard(text, nil)
-		if err != nil {
-			return toast("info", text), nil
-		}
-		return toastWithCard("info", text, card), nil
+		return s.overResponse(ctx, messageID, text), nil
 	case wire.ChannelPressStatusRefused:
 		// Keep the armed confirmation and the buttons; the host says this press did not count.
 		return toast("warning", text), nil
@@ -230,8 +224,26 @@ func toast(kind, content string) []byte {
 	return raw
 }
 
-// toastWithCard answers a card callback with both a toast and the replacement card (CardPayload "raw"),
-// mirroring the built-in botcard.CardResponse encoding.
+// overResponse answers an "over" press: the button-free card keeps the stored
+// question under the ending, in the same "ending\n\nbody" shape the hub sends
+// with channel.edit. Without a stored body (old receipt, read failure/timeout)
+// it answers with the toast only and never replaces the card. The receipt is
+// only read here: a press can arrive while send is still persisting the
+// attachments that follow the card, and Feishu may deliver a press again.
+func (s *Service) overResponse(ctx context.Context, messageID, ending string) []byte {
+	body := s.cardTextForMessage(ctx, messageID)
+	if body == "" {
+		return toast("info", ending)
+	}
+	card, err := renderCard(ending+"\n\n"+body, nil)
+	if err != nil {
+		return toast("info", ending)
+	}
+	return toastWithCard("info", ending, card)
+}
+
+// toastWithCard answers a card callback with both a toast and the replacement
+// card (CardPayload "raw"), mirroring the built-in botcard.CardResponse encoding.
 func toastWithCard(kind, content, cardJSON string) []byte {
 	resp := map[string]any{"toast": map[string]string{"type": kind, "content": content}}
 	if cardJSON != "" {
