@@ -1,5 +1,13 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A new CLI in a chat bridge needs its senders read back, not only its name listed
+
+In a botmux topic other people and bots write too, and each of their lines is a `user` line of the transcript.
+Listing another CLI makes those lines live conversation. Decorate every way the CLI's items are read (pages, one item,
+navigation, pushes) with `transcript.DecorateBotmux` in the same change, or they read as the owner's words.
+A route of the CLI's own can also return before the common `session.send` checks (visitor, guest). Take the
+conversation from what the bridge reports, never from text in the transcript, which the topic's people write.
+
 ## A history refresh cannot update a saved address (#48658)
 
 Test a changed item ID against both the browser's reading anchors and the manager's saved snapshots.

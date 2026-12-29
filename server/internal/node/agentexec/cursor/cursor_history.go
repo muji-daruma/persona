@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"time"
 
@@ -127,6 +128,9 @@ type cursorSnapshot struct {
 	history string
 	toSeq   int
 	items   []proto.Item
+
+	botmuxOnce sync.Once
+	botmux     *cursorSnapshot // Botmux's, made once
 }
 
 // newest first

@@ -10721,6 +10721,9 @@ per-turn fallback** — while `text` always keeps the transcript's words so clie
 2. **Wrapper parsing fallback (`server/internal/transcript/botmux.go`)**: used whenever `GET /api/sessions/:id/turns` returns `404` (older botmux) or a
    specific turn has no structured record (e.g., turns recorded before a botmux upgrade). Cases for both layers live in `spec/fixtures/botmux/cases.json`.
 
+A Cursor session's user lines get the wrapper layer only, once Cursor's own `<user_query>` envelope is off. Its transcript records no tool results, so
+nothing confirms a `botmux send`: those calls carry no `botmux`.
+
 ```json
 {"role":"user","kind":"text","text":"<botmux_reminder>…</botmux_reminder>\n\n<user_message>\nship it\n</user_message>\n\n<sender … />",
  "botmux":{"kind":"message","text":"ship it","sender":"Example User","sender_type":"user","thread":true}}
