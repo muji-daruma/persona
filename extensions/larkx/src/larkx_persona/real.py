@@ -26,6 +26,13 @@ PYPI_INDEX = "https://pypi.org/simple"
 # A connection that lasted this long was fine: the next failure starts the backoff over.
 STEADY_SECONDS = 60
 BACKOFF_MOST = 60
+# Feishu reports a message's typing status in the reaction list under this pseudo type; it is not an emoji reaction.
+TYPING_REACTION = "Typing"
+
+
+def owner_reaction_keys(types):
+    """The signed-in user's own reaction keys, without Feishu's Typing pseudo-reaction."""
+    return [str(t) for t in types or [] if t and str(t) != TYPING_REACTION]
 
 
 class Expired(Exception):
@@ -1578,7 +1585,8 @@ class RealBackend:
             for reaction in item.get("reactions") or []:
                 key = str(reaction.get("type") or "")
                 count = reaction.get("count")
-                if re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", key) and type(count) is int and count > 0:
+                if (key != TYPING_REACTION and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", key)
+                        and type(count) is int and count > 0):
                     out.setdefault(mid, {})[key] = count
                     if me and me in (str(uid) for uid in reaction.get("userIds") or []):
                         mine.setdefault(mid, []).append(key)
@@ -1596,7 +1604,8 @@ class RealBackend:
                 continue
             for r in item.get("reactions") or []:
                 kind = str(r.get("type") or "")
-                if kind and me in [str(u) for u in r.get("userIds") or []] and kind not in out[msg_id]:
+                if (kind and kind != TYPING_REACTION and me in [str(u) for u in r.get("userIds") or []]
+                        and kind not in out[msg_id]):
                     out[msg_id].append(kind)
         return out
 
@@ -1989,7 +1998,14 @@ class RealBackend:
         scope = "owner_dm" if (type(kind) is int and kind == 1) or kind == "P2P" else "unknown"
         if (type(kind) is int and kind in (2, 3)) or kind in ("GROUP", "TOPIC_GROUP"):
             scope = "group"
-        return {"scope": scope, "name": info.get("name") or ""}
+        proof = {"scope": scope, "name": info.get("name") or ""}
+        # Only a regular group or a direct chat can receive a plain cross-connector post.
+        if scope != "unknown" and info.get("openChatId"):
+            from .feed import classify_chat
+            chat_kind, _, topic = classify_chat(info)
+            if chat_kind in ("dm", "group") and not topic and info.get("chatMode") in (None, 0, 1, "0", "1", "DEFAULT"):
+                proof["open_chat_id"] = info["openChatId"]
+        return proof
 
     def outbound_user_dm(self, user):
         """Read-only lookup of the existing P2P chat for an exact user id.
