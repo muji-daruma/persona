@@ -2221,3 +2221,14 @@ The Today card is stored on first open. A date-only row used to turn a slow cale
 nothing was scheduled. Preserve an explicit empty meeting list across JSON, keep a missing list unknown, and
 complete the existing feed row under its date lock. Test a second open during the read and a reload from Postgres.
 Personal deadlines also need their own selection because a manually created to-do has no task origin.
+
+## Handing a card to the owner does not move it to where the owner looks
+
+`ask_escalate` cleared `delegating` and told the main chat "The user is asked now", but the card kept the session that
+asked it. Each tray filed cards by session, so a direction lead's card with no to-do reached no tray but the lead's own.
+Earlier fixes each admitted one kind of asker: a task's Agent, the background supervisor, a card with no session.
+
+- Decide where a card is listed by whose turn it is, not by who asked. When a new kind of asker or a new hand-over is
+  added, check every Needs you surface, on every client, for at least one place that lists it.
+- Compare a tray with the hub's count for the same thing. `persona_cards` already counted this card, so Android drew a
+  number on the tab over an empty tray.
