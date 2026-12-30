@@ -30,7 +30,7 @@ class PassedUpCardsFixtureTest(private val name: String, private val fixture: Fi
 
         fun own(conversation: String): List<String> {
             val isMain = conversation == main
-            val passedUpFrom = if (isMain) passedUpFrom(sessions, SessionKey("hub", main), manager, manager, mutes) else PassedUpFrom()
+            val passedUpFrom = if (!isMain) PassedUpFrom() else passedUpFrom(otherConversations(sessions, main, manager, manager), sessions, SessionKey("hub", main), mutes)
             val requests = trayRequests(SessionKey("hub", conversation), cards, sessions, emptySet(), manager, manager,
                 includeSessionlessOwnerCards = isMain, passedUpFrom = passedUpFrom)
             val entries = assistantEntries(conversation, main, emptyList(), sessions, requests, emptyList(), emptyList(), now = 0L)

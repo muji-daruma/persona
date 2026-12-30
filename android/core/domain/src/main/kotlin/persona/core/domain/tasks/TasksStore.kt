@@ -287,7 +287,7 @@ class TasksStore(
     }
 
     /**
-     * The complete rows of [keys], whether or not the Agents window holds them (a directory-hidden one is only here), read
+     * The complete rows of [keys], whether or not the Agents window holds them (a hidden one is only here), read
      * again as [watchAgents]' are, for as long as they are collected. Nothing until the first read.
      */
     fun follow(keys: Set<SessionKey>): Flow<Map<SessionKey, Session>> =

@@ -87,14 +87,15 @@ class PassedUpCardChatPageTest {
         assertEquals(listOf("garden-card"), page("main", sessions = hidden).decisions.map { it.id })
     }
 
-    /** The Agents window never holds a session an Agent-folder rule hides, so its row is read by itself. */
+    /** The Agents window never holds a hidden session, so its row is read by itself. */
     @Test fun oneAHiddenAgentOutsideTheWindowPassedUpStaysOut() {
-        val asked = listOf("hidden-helper", "helper").map {
+        val asked = listOf("hidden-helper", "put-away", "helper").map {
             Interaction("$it-card", "hub", it, kind = "question", foldedUnder = "trip", delegate = up, createdAt = "2026-11-10T08:00:00Z")
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
-            val store = TasksStore(Rows(Session("hub", "hidden-helper", hiddenByDirectory = true), Session("hub", "helper")), connection, scope)
+            val store = TasksStore(Rows(Session("hub", "hidden-helper", hiddenByDirectory = true),
+                Session("hub", "put-away", sessionHidden = true), Session("hub", "helper")), connection, scope)
             assertEquals(listOf("helper-card"), page("main", pending = asked, tasks = store).decisions.map { it.id })
         } finally { scope.cancel() }
     }

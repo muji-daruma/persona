@@ -61,7 +61,9 @@ import persona.core.domain.sort.ownQueued
 import persona.core.domain.sort.sideHome
 import persona.core.domain.sort.shownCloseout
 import persona.core.domain.tasks.PassedUpFrom
+import persona.core.domain.tasks.otherConversations
 import persona.core.domain.tasks.passedUpAskers
+import persona.core.domain.tasks.passedUpFrom
 import persona.feature.chat.media.ChatImageViewer
 import persona.core.domain.rewind.Rewind
 import dagger.hilt.android.EntryPointAccessors
@@ -120,12 +122,14 @@ internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBinding
     // direction may be known before its row is read.
     val main by (tasks?.mainConversation ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsStateWithLifecycle()
     val isMain = key.sessionId == (main ?: chrome.mainConversation)
-    val askers = remember(isMain, allRequests, key) { if (isMain) passedUpAskers(allRequests, key) else emptySet() }
+    val conversations = remember(isMain, sessionList, session?.manager, chrome.leaderConversations, key) {
+        if (!isMain) emptySet() else otherConversations(sessionList, key.sessionId, session?.manager, null, chrome.leaderConversations)
+    }
+    val askers = remember(conversations, allRequests, key) { passedUpAskers(allRequests, key, conversations) }
     val askerRows by remember(tasks, askers) { tasks?.follow(askers) ?: kotlinx.coroutines.flow.flowOf(emptyMap()) }
         .collectAsStateWithLifecycle(emptyMap())
-    val passedUpFrom = remember(isMain, sessionList, session?.manager, chrome.leaderConversations, chrome.mutes, key, askerRows) {
-        if (!isMain) PassedUpFrom() else persona.core.domain.tasks.passedUpFrom(
-            sessionList, key, session?.manager, null, chrome.mutes, chrome.leaderConversations, askerRows.values)
+    val passedUpFrom = remember(conversations, sessionList, chrome.mutes, key, askerRows) {
+        passedUpFrom(conversations, sessionList, key, chrome.mutes, askerRows.values)
     }
     val decisions = remember(assistantChat, requests, taps, allRequests, key, taskKeys, taskTodos, sessionList, passedUpFrom) {
         if (!assistantChat) emptyList() else toDecideCards(

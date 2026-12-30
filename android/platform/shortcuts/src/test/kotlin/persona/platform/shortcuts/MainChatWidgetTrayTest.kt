@@ -144,6 +144,7 @@ class MainChatWidgetTrayTest {
         val helper = up.copy(sessionId = "helper", foldedUnder = "garden")
         assertEquals(1, shown(helper).count)
         assertEquals(0, shown(helper, askers = listOf(Session("hub", "helper", hiddenByDirectory = true))).count)
+        assertEquals(0, shown(helper, askers = listOf(Session("hub", "helper", sessionHidden = true))).count)
     }
 
     @Test fun eachRowOpensItsOwnPlace() {

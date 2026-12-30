@@ -188,14 +188,17 @@ class SurfacesRuntimeWidgetDedupTest {
         ), mainChatTray = tray)
         try {
             harness.assistantFlow.value = AssistantSnapshot(mainSession = SessionKey("hub", "main"))
+            harness.sessionsFlow.value = listOf(Session("hub", "main", assistant = true), Session("hub", "garden", assistant = true))
             harness.runtime.start()
             runCurrent()
             val up = Interaction("budget", "hub", "helper", kind = "question", foldedUnder = "garden", delegate = Delegate(reason = "Only the owner knows."))
-            harness.interactionsFlow.value = listOf(up, up.copy(id = "held", sessionId = "other", delegating = true))
+            harness.interactionsFlow.value = listOf(up, up.copy(id = "held", sessionId = "other", delegating = true),
+                up.copy(id = "no-conversation", sessionId = "loose", foldedUnder = null))
             runCurrent()
-            harness.interactionsFlow.value = emptyList()
+            assertEquals(listOf(emptySet(), setOf(SessionKey("hub", "helper"))), followed)
+            harness.pairedFlow.value = false
             runCurrent()
-            assertEquals(listOf(emptySet(), setOf(SessionKey("hub", "helper")), emptySet()), followed)
+            assertEquals("nothing of an unpaired hub", emptySet<SessionKey>(), followed.last())
         } finally {
             harness.runtime.stop()
         }

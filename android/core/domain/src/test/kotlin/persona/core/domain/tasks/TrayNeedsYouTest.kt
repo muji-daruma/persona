@@ -142,7 +142,8 @@ class TrayNeedsYouTest {
         val inTask = Interaction("in-task", "box", "worker-live", kind = "question", foldedUnder = "lead", delegate = up, createdAt = at)
         val leads = Interaction("leads-own", "box", "lead", kind = "question", delegate = up, createdAt = at)
         val cards = listOf(inTask, leads)
-        val from = passedUpFrom(listOf(lead, idle), SessionKey("box", "main"), "assistant", "assistant", AgentPreferences())
+        val rows = listOf(lead, idle)
+        val from = passedUpFrom(otherConversations(rows, "main", "assistant", "assistant"), rows, SessionKey("box", "main"), AgentPreferences())
         assertEquals(PassedUpFrom(setOf("lead")), from)
         val task = NeedsYouEntry.Task(goLive, TriageStatus.NeedsYou, listOf(inTask))
         val entries = assistantEntries("main", "main", emptyList(), listOf(idle), cards, emptyList(), emptyList(), now).copy(needsYou = listOf(task))
@@ -159,17 +160,20 @@ class TrayNeedsYouTest {
         fun card(id: String, session: String, machine: String = "box~$namespace") =
             Interaction(id, machine, session, kind = "question", foldedUnder = "lead", delegate = up, createdAt = at)
         val cards = listOf(card("hidden", "hidden"), card("in-muted-space", "yard"), card("shown", "helper"), card("elsewhere", "other", "box"),
-            card("held", "held").copy(delegating = true), card("mains-own", "main").copy(foldedUnder = null))
-        assertEquals(setOf("hidden", "yard", "helper").map { SessionKey("box", it) }.toSet(), passedUpAskers(cards, main))
+            card("held", "held").copy(delegating = true), card("mains-own", "main").copy(foldedUnder = null),
+            card("by-hand", "put-away"), card("no-conversation", "loose").copy(foldedUnder = null))
+        assertEquals("only of the conversations' own", setOf("hidden", "yard", "helper", "put-away").map { SessionKey("box", it) }.toSet(),
+            passedUpAskers(cards, main, setOf("lead")))
 
         val mutes = AgentPreferences(spaces = listOf("box~$namespace/yard"))
-        val askers = listOf(Session("box", "hidden", hiddenByDirectory = true), Session("box", "yard", spaceName = "yard"), Session("box", "helper"))
+        val askers = listOf(Session("box", "hidden", hiddenByDirectory = true), Session("box", "yard", spaceName = "yard"), Session("box", "helper"),
+            Session("box", "put-away", sessionHidden = true))
         fun listed(askers: List<Session>, window: List<Session> = emptyList()) =
-            passedUpFrom(window, main, null, null, mutes, leaders = setOf("lead"), askers = askers).let { from -> cards.filter { it.isPassedUpFrom(from) }.map { it.id } }
+            passedUpFrom(setOf("lead"), window, main, mutes, askers).let { from -> cards.filter { it.isPassedUpFrom(from) }.map { it.id } }
         assertEquals(listOf("shown", "elsewhere"), listed(askers))
         // the row read for it is newer than the window's
         val stale = Session("box~$namespace", "helper", hiddenByDirectory = true)
-        assertEquals(listOf("hidden", "in-muted-space", "elsewhere"), listed(emptyList(), listOf(stale)))
+        assertEquals(listOf("hidden", "in-muted-space", "elsewhere", "by-hand"), listed(emptyList(), listOf(stale)))
         assertEquals(listOf("shown", "elsewhere"), listed(askers, listOf(stale)))
     }
 

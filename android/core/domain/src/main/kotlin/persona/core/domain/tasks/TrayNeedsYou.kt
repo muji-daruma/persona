@@ -81,10 +81,15 @@ fun trayRequests(
     }
 }
 
-/** [owner]'s Persona conversations among [sessions] other than [main] (one with no manager is [defaultManager]'s). */
-fun otherConversations(sessions: List<Session>, main: String, owner: String?, defaultManager: String?): Set<String> =
-    sessions.asSequence().filter { it.assistant && it.sessionId != main && (it.manager ?: defaultManager) == (owner ?: defaultManager) }
-        .map { it.sessionId }.toHashSet()
+/**
+ * [owner]'s Persona conversations other than [main]: those among [sessions] (one with no manager is [defaultManager]'s),
+ * and the [leaders], which may be known before their rows are read.
+ */
+fun otherConversations(
+    sessions: List<Session>, main: String, owner: String?, defaultManager: String?, leaders: Set<String> = emptySet(),
+): Set<String> =
+    sessions.asSequence().filter { it.assistant && (it.manager ?: defaultManager) == (owner ?: defaultManager) }
+        .mapTo(leaders.toHashSet()) { it.sessionId } - main
 
 /**
  * Whose passed-up cards the main conversation shows ([isPassedUpFrom]): the other Persona [conversations]' and their
@@ -93,32 +98,36 @@ fun otherConversations(sessions: List<Session>, main: String, owner: String?, de
 data class PassedUpFrom(val conversations: Set<String> = emptySet(), val silenced: Set<String> = emptySet())
 
 /**
- * [PassedUpFrom] for [main]: [otherConversations], with the [leaders] known before their rows are read. A session is
- * silenced when it or its space is muted ([mutes]) or an Agent-folder rule hides it. The hub's `persona_cards` leaves the
- * same cards out (docs/protocol/counts.md), and like it this goes by the session that asked, never the one it folds under.
+ * [PassedUpFrom] for [main] and its [otherConversations] ([conversations]). A session is silenced when it or its space is
+ * muted ([mutes]), or when it is hidden, by an Agent-folder rule or by hand. The hub's `persona_cards` leaves the same
+ * cards out (docs/protocol/counts.md), and like it this goes by the session that asked, never the one it folds under.
  *
  * [askers] are the rows of [passedUpAskers], read one by one: a paged [sessions] window may leave an asking session out,
- * and never holds one a rule hides. They keep the ids of [main]'s own hub.
+ * and never holds a hidden one. They keep the ids of [main]'s own hub.
  */
 fun passedUpFrom(
-    sessions: List<Session>, main: SessionKey, owner: String?, defaultManager: String?, mutes: AgentPreferences,
-    leaders: Set<String> = emptySet(), askers: Collection<Session> = emptyList(),
+    conversations: Set<String>, sessions: List<Session>, main: SessionKey, mutes: AgentPreferences,
+    askers: Collection<Session> = emptyList(),
 ): PassedUpFrom {
+    if (conversations.isEmpty()) return PassedUpFrom()
     val namespace = GroupKeys.namespaceOf(main.machineId)
     val read = askers.associateBy({ GroupKeys.key(it.key, namespace) }) { it.copy(machineId = GroupKeys.machine(it.machineId, namespace)) }
     return PassedUpFrom(
-        conversations = otherConversations(sessions, main.sessionId, owner, defaultManager) + (leaders - main.sessionId),
+        conversations = conversations,
         silenced = (sessions.asSequence().filter { it.key !in read } + read.values)
-            .filter { it.hiddenByDirectory || mutes.mutes(AgentSession(it)) }
+            .filter { it.hiddenByDirectory || it.sessionHidden || mutes.mutes(AgentSession(it)) }
             .mapTo(mutes.sessions.toHashSet()) { it.key.path },
     )
 }
 
-/** The sessions whose cards were passed up to the owner in [main]'s hub group, but its own, by the ids that hub uses. */
-fun passedUpAskers(pending: List<Interaction>, main: SessionKey): Set<SessionKey> {
+/**
+ * The sessions whose cards were passed up to the owner from [conversations] in [main]'s hub group, by the ids that hub
+ * uses. An Agent under none of them can have such a card too, which the main conversation never lists.
+ */
+fun passedUpAskers(pending: List<Interaction>, main: SessionKey, conversations: Set<String>): Set<SessionKey> {
     val namespace = GroupKeys.namespaceOf(main.machineId)
     return pending.asSequence()
-        .filter { it.isPassedUp && it.sessionId.isNotEmpty() && it.homeKey != main && GroupKeys.namespaceOf(it.machineId) == namespace }
+        .filter { it.homeKey.sessionId in conversations && it.isPassedUp && GroupKeys.namespaceOf(it.machineId) == namespace }
         .mapTo(HashSet()) { GroupKeys.rawKey(it.sessionKey) }
 }
 

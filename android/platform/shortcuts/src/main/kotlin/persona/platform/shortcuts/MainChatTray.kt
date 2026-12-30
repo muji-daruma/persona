@@ -37,7 +37,7 @@ interface MainChatTraySource {
     /** Reads [conversation]'s feed (its plans and drafts), which no page may have read yet, and keeps it until the next call. */
     fun load(conversation: String)
 
-    /** Reads the rows of [askers] ([persona.core.domain.tasks.passedUpAskers]), which the session list may leave out. */
+    /** Reads the rows of [askers] ([MainChatWidgetState.passedUpAskers]), which the session list may leave out. */
     fun follow(askers: Set<SessionKey>) = Unit
 
     /** No tasks store (tests, a build without one). */
