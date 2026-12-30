@@ -19,6 +19,7 @@ import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.PairingService
 import persona.core.contracts.api.SessionsRepository
 import persona.core.domain.fleet.FleetSummary
+import persona.core.domain.tasks.passedUpAskers
 import persona.platform.notify.FleetFeed
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -158,6 +159,7 @@ class SurfacesRuntime internal constructor(
                             mainChatTray.load(main)
                         }
                     }
+                    obs.assistant.mainSession?.let { mainChatTray.follow(passedUpAskers(obs.interactions, it)) }
                     val activePairing = obs.activePairing
                     if (activePairing != observedPairing) {
                         warmupJob?.cancel()

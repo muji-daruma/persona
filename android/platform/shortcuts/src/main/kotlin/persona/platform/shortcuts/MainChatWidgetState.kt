@@ -31,7 +31,7 @@ import persona.core.domain.tasks.TrayNeedsYou
 import persona.core.domain.tasks.TrayNeedsYouRow
 import persona.core.domain.tasks.assistantEntries
 import persona.core.domain.tasks.conversationTaskKeys
-import persona.core.domain.tasks.otherConversations
+import persona.core.domain.tasks.passedUpFrom
 import persona.core.domain.tasks.trayNeedsYou
 import persona.core.domain.tasks.trayRequests
 import java.time.Instant
@@ -316,7 +316,7 @@ object MainChatWidgetState {
     ): TrayNeedsYou {
         val conversation = mainKey.sessionId
         val owner = mainSession?.manager ?: manager.shown
-        val passedUpFrom = otherConversations(sessions, conversation, owner, manager.defaultId)
+        val passedUpFrom = passedUpFrom(sessions, mainKey, owner, manager.defaultId, tray.mutes, askers = tray.askers)
         val requests = trayRequests(mainKey, interactions, sessions, conversationTaskKeys(tray.todos, mainKey), owner,
             manager.defaultId, includeSessionlessOwnerCards = true, passedUpFrom = passedUpFrom)
         val feed = tray.feeds[conversation].orEmpty().filterNot { it.id in tray.later }
